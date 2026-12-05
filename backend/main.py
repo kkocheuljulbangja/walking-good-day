@@ -79,13 +79,16 @@ def init_db():
                     seed_data = json.load(f)
             except Exception:
                 seed_data = None
+        def insert_seed_rows(table_name: str, rows: list[dict]):
+            valid_cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table_name})").fetchall()}
+            cols = [c for c in rows[0].keys() if c in valid_cols]
+            conn.executemany(
+                f"INSERT INTO {table_name} ({','.join(cols)}) VALUES ({','.join(['?'] * len(cols))})",
+                [tuple(item.get(c) for c in cols) for item in rows],
+            )
         if count == 0:
             if seed_data and seed_data.get("routes"):
-                cols = list(seed_data["routes"][0].keys())
-                conn.executemany(
-                    f"INSERT INTO dfp_d7e83b8f ({','.join(cols)}) VALUES ({','.join(['?'] * len(cols))})",
-                    [tuple(item.get(c) for c in cols) for item in seed_data["routes"]],
-                )
+                insert_seed_rows("dfp_d7e83b8f", seed_data["routes"])
             else:
                 conn.executemany(
                     """INSERT INTO dfp_d7e83b8f (header,resultCode,resultMsg,body,numOfRows,pageNo,totalCount,items,item,createdtime,modifiedtime,routeIdx,themeNm,linemsg,themedescs,brdDiv)
@@ -101,11 +104,7 @@ def init_db():
         forest_count = conn.execute("SELECT COUNT(*) AS count FROM dfp_ce135e80").fetchone()["count"]
         if forest_count == 0:
             if seed_data and seed_data.get("forest"):
-                cols = list(seed_data["forest"][0].keys())
-                conn.executemany(
-                    f"INSERT INTO dfp_ce135e80 ({','.join(cols)}) VALUES ({','.join(['?'] * len(cols))})",
-                    [tuple(item.get(c) for c in cols) for item in seed_data["forest"]],
-                )
+                insert_seed_rows("dfp_ce135e80", seed_data["forest"])
             else:
                 conn.executemany(
                     """INSERT INTO dfp_ce135e80 (header,resultCode,resultMsg,body,totalCount,pageNo,numOfRows,items,item,dullegilvia,dullegilintro,dullegildetailintro,dullegildistance,dullegilgpx,dullegilshp,dullegiltime,dullegilid,dullegilgbn,dullegilsections,dullegilsectione)
@@ -121,11 +120,7 @@ def init_db():
         course_count = conn.execute("SELECT COUNT(*) AS count FROM dfp_ee906bd7").fetchone()["count"]
         if course_count == 0:
             if seed_data and seed_data.get("courses"):
-                cols = list(seed_data["courses"][0].keys())
-                conn.executemany(
-                    f"INSERT INTO dfp_ee906bd7 ({','.join(cols)}) VALUES ({','.join(['?'] * len(cols))})",
-                    [tuple(item.get(c) for c in cols) for item in seed_data["courses"]],
-                )
+                insert_seed_rows("dfp_ee906bd7", seed_data["courses"])
             else:
                 conn.executemany(
                     """INSERT INTO dfp_ee906bd7 (header,resultCode,resultMsg,body,totalCount,items,item,createdtime,travelerinfo,crsTourInfo,crsSummary,routeIdx,crsIdx,crsKorNm,crsDstnc,crsTotlRqrmHour,modifiedtime,sigun,brdDiv,gpxpath,crsLevel,crsCycle,crsContents,numOfRows,pageNo)
