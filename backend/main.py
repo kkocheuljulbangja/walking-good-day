@@ -142,6 +142,7 @@ class RoutePoint(BaseModel):
     longitude: float = Field(ge=-180, le=180)
     accuracy: float = Field(ge=0, le=10000)
     recorded_at: str
+    rest_minutes: Optional[int] = Field(default=None, ge=0, le=1440)
 class Walk(BaseModel):
     route_name: Optional[str] = None
     distance_m: float = Field(ge=0)
