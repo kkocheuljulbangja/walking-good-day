@@ -8,7 +8,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from typing import Optional
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -60,10 +60,13 @@ MOCK_ROUTES = [
 def init_db():
     with get_db() as conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS profile (id INTEGER PRIMARY KEY CHECK (id = 1), nickname TEXT NOT NULL, age_group TEXT NOT NULL, gender TEXT NOT NULL, body_type TEXT NOT NULL, weight_kg REAL NOT NULL, updated_at TEXT NOT NULL)""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS device_profiles (device_id TEXT PRIMARY KEY, nickname TEXT NOT NULL, age_group TEXT NOT NULL, gender TEXT NOT NULL, body_type TEXT NOT NULL, weight_kg REAL NOT NULL, updated_at TEXT NOT NULL)""")
         conn.execute("""CREATE TABLE IF NOT EXISTS walks (id INTEGER PRIMARY KEY AUTOINCREMENT, route_name TEXT, distance_m REAL NOT NULL, steps INTEGER NOT NULL, duration_sec INTEGER NOT NULL, calories REAL NOT NULL, route_points TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL)""")
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(walks)").fetchall()}
         if "route_points" not in columns:
             conn.execute("ALTER TABLE walks ADD COLUMN route_points TEXT NOT NULL DEFAULT '[]'")
+        if "device_id" not in columns:
+            conn.execute("ALTER TABLE walks ADD COLUMN device_id TEXT NOT NULL DEFAULT ''")
         conn.execute("""CREATE TABLE IF NOT EXISTS access_url (id INTEGER PRIMARY KEY CHECK (id = 1), url TEXT NOT NULL, updated_at TEXT NOT NULL)""")
         conn.execute("""CREATE TABLE IF NOT EXISTS dfp_d7e83b8f (
             header TEXT, resultCode TEXT, resultMsg TEXT, body TEXT, numOfRows TEXT, pageNo TEXT,
@@ -285,43 +288,64 @@ def save_access_url(access_url: AccessUrl):
         conn.execute("INSERT INTO access_url (id, url, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET url=excluded.url, updated_at=excluded.updated_at", (access_url.url, updated_at))
     return {"url": access_url.url, "updated_at": updated_at}
 @app.get("/api/profile")
-def get_profile():
+def get_profile(x_device_id: Optional[str] = Header(default=None)):
+    device_id = (x_device_id or "").strip()[:120]
     with get_db() as conn:
+        if device_id:
+            row = conn.execute("SELECT nickname, age_group, gender, body_type, weight_kg FROM device_profiles WHERE device_id = ?", (device_id,)).fetchone()
+            return dict(row) if row else None
         row = conn.execute("SELECT nickname, age_group, gender, body_type, weight_kg FROM profile WHERE id = 1").fetchone()
     return dict(row) if row else None
 @app.put("/api/profile")
-def save_profile(profile: Profile):
+def save_profile(profile: Profile, x_device_id: Optional[str] = Header(default=None)):
     updated_at = datetime.now(timezone.utc).isoformat()
+    device_id = (x_device_id or "").strip()[:120]
     with get_db() as conn:
-        conn.execute("INSERT INTO profile (id,nickname,age_group,gender,body_type,weight_kg,updated_at) VALUES (1,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET nickname=excluded.nickname,age_group=excluded.age_group,gender=excluded.gender,body_type=excluded.body_type,weight_kg=excluded.weight_kg,updated_at=excluded.updated_at", (profile.nickname, profile.age_group, profile.gender, profile.body_type, profile.weight_kg, updated_at))
+        if device_id:
+            conn.execute("INSERT INTO device_profiles (device_id,nickname,age_group,gender,body_type,weight_kg,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET nickname=excluded.nickname,age_group=excluded.age_group,gender=excluded.gender,body_type=excluded.body_type,weight_kg=excluded.weight_kg,updated_at=excluded.updated_at", (device_id, profile.nickname, profile.age_group, profile.gender, profile.body_type, profile.weight_kg, updated_at))
+        else:
+            conn.execute("INSERT INTO profile (id,nickname,age_group,gender,body_type,weight_kg,updated_at) VALUES (1,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET nickname=excluded.nickname,age_group=excluded.age_group,gender=excluded.gender,body_type=excluded.body_type,weight_kg=excluded.weight_kg,updated_at=excluded.updated_at", (profile.nickname, profile.age_group, profile.gender, profile.body_type, profile.weight_kg, updated_at))
     return profile
 @app.get("/api/walks")
-def list_walks():
+def list_walks(x_device_id: Optional[str] = Header(default=None)):
+    device_id = (x_device_id or "").strip()[:120]
     with get_db() as conn:
-        rows = conn.execute("SELECT * FROM walks ORDER BY id DESC LIMIT 20").fetchall()
+        if device_id:
+            rows = conn.execute("SELECT * FROM walks WHERE device_id = ? ORDER BY id DESC LIMIT 20", (device_id,)).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM walks ORDER BY id DESC LIMIT 20").fetchall()
     return [serialize_walk(row) for row in rows]
 @app.post("/api/walks")
-def save_walk(walk: Walk):
+def save_walk(walk: Walk, x_device_id: Optional[str] = Header(default=None)):
     created_at = datetime.now(timezone.utc).isoformat()
+    device_id = (x_device_id or "").strip()[:120]
     route_points = [point.model_dump() for point in walk.route_points]
     with get_db() as conn:
-        cursor = conn.execute("INSERT INTO walks (route_name,distance_m,steps,duration_sec,calories,route_points,created_at) VALUES (?,?,?,?,?,?,?)", (walk.route_name, walk.distance_m, walk.steps, walk.duration_sec, walk.calories, json.dumps(route_points), created_at))
+        cursor = conn.execute("INSERT INTO walks (route_name,distance_m,steps,duration_sec,calories,route_points,created_at,device_id) VALUES (?,?,?,?,?,?,?,?)", (walk.route_name, walk.distance_m, walk.steps, walk.duration_sec, walk.calories, json.dumps(route_points), created_at, device_id))
     return {"id": cursor.lastrowid, **walk.model_dump(), "created_at": created_at}
 @app.patch("/api/walks/{walk_id}")
-def update_walk_name(walk_id: int, update: WalkNameUpdate):
+def update_walk_name(walk_id: int, update: WalkNameUpdate, x_device_id: Optional[str] = Header(default=None)):
     name = update.route_name.strip()
     if not name:
         raise HTTPException(status_code=422, detail="기록 이름을 입력해 주세요.")
+    device_id = (x_device_id or "").strip()[:120]
     with get_db() as conn:
-        cursor = conn.execute("UPDATE walks SET route_name = ? WHERE id = ?", (name, walk_id))
+        if device_id:
+            cursor = conn.execute("UPDATE walks SET route_name = ? WHERE id = ? AND device_id = ?", (name, walk_id, device_id))
+        else:
+            cursor = conn.execute("UPDATE walks SET route_name = ? WHERE id = ?", (name, walk_id))
     if cursor.rowcount == 0:
         raise HTTPException(status_code=404, detail="기록을 찾을 수 없습니다.")
     return {"id": walk_id, "route_name": name}
 
 @app.delete("/api/walks/{walk_id}")
-def delete_walk(walk_id: int):
+def delete_walk(walk_id: int, x_device_id: Optional[str] = Header(default=None)):
+    device_id = (x_device_id or "").strip()[:120]
     with get_db() as conn:
-        cursor = conn.execute("DELETE FROM walks WHERE id = ?", (walk_id,))
+        if device_id:
+            cursor = conn.execute("DELETE FROM walks WHERE id = ? AND device_id = ?", (walk_id, device_id))
+        else:
+            cursor = conn.execute("DELETE FROM walks WHERE id = ?", (walk_id,))
     if cursor.rowcount == 0:
         raise HTTPException(status_code=404, detail="기록을 찾을 수 없습니다.")
     return {"ok": True}

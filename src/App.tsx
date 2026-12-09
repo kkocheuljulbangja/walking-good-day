@@ -65,6 +65,7 @@ const LAST_SISTER_KEY = 'walking_last_sister'
 const SISTER_HONORIFIC_KEY = 'walking_sister_honorific'
 const WALK_DRAFT_KEY = 'walking_draft_walk'
 const WALK_RECENT_KEY = 'walking_recent_walk'
+const LOCAL_PROFILE_KEY = 'walking_local_profile'
 const AUTO_PAUSE_IDLE_MS = 180000
 const AUTO_PAUSE_MOVE_METERS = 20
 const RESUME_RADIUS_METERS = 50
@@ -345,6 +346,18 @@ export default function App() {
     setLoading(false)
   }
   async function loadProfile() {
+    let localProfile: Profile | null = null
+    try {
+      const raw = window.localStorage.getItem(LOCAL_PROFILE_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw) as Profile
+        if (parsed && parsed.nickname) {
+          localProfile = { ...parsed, body_type: normalizeBodyType(parsed.body_type) }
+          setProfile(localProfile)
+          savedProfileRef.current = localProfile
+        }
+      }
+    } catch {}
     try {
       const response = await api('profile')
       const saved = await response.json()
@@ -352,8 +365,11 @@ export default function App() {
         const normalized = { ...saved, body_type: normalizeBodyType(saved.body_type) }
         setProfile(normalized)
         savedProfileRef.current = normalized
+        try { window.localStorage.setItem(LOCAL_PROFILE_KEY, JSON.stringify(normalized)) } catch {}
+      } else if (localProfile) {
+        void api('profile', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(localProfile) }).catch(() => {})
       }
-    } catch { setNotice('프로필을 불러오지 못했어요. 기본 정보로 계속할게요.') }
+    } catch { if (!localProfile) setNotice('프로필을 불러오지 못했어요. 기본 정보로 계속할게요.') }
   }
   async function loadTrails() {
     const forestUrl = `${import.meta.env.BASE_URL}api/dataproxy/26a997ba-c058-47a0-acea-3bcf7ad10e7b/ce135e80-1c12-4ed9-b03f-e61ed8131c95?page=1&size=100`
@@ -415,6 +431,7 @@ export default function App() {
   async function saveProfile() {
     if (!profile.nickname.trim()) return setNotice('닉네임을 입력해 주세요.')
     try {
+      try { window.localStorage.setItem(LOCAL_PROFILE_KEY, JSON.stringify(profile)) } catch {}
       await api('profile', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(profile) })
       try { window.localStorage.setItem(SISTER_HONORIFIC_KEY, sisterHonorific) } catch {}
       savedProfileRef.current = profile
